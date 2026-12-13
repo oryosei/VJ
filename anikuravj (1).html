@@ -193,8 +193,11 @@
   .deckcard .dstate{font-size:10px;font-weight:900;letter-spacing:.1em;border:1px solid var(--line);border-radius:999px;padding:2px 8px;color:var(--muted)}
   .deckcard.live .dstate{color:#fff;background:var(--pink);border-color:var(--pink)}
   .deckcard.stby .dstate{color:#03181c;background:var(--cyan);border-color:var(--cyan)}
-  .deckcard .dtitle{font-weight:900;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .deckcard .dartist{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .deckcard .deck-meta{width:100%;background:transparent;border:1px solid transparent;border-radius:6px;color:var(--ink);padding:1px 4px;font-family:inherit;text-overflow:ellipsis}
+  .deckcard .deck-meta:hover:not(:disabled),.deckcard .deck-meta:focus{border-color:var(--line);background:var(--panel)}
+  .deckcard .deck-meta:disabled{opacity:.55}
+  .deckcard .deck-meta-title{font-weight:900;font-size:13px}
+  .deckcard .deck-meta-artist{font-size:11px;color:var(--muted)}
   .deckcard .dtime{font-size:11px;color:var(--muted);margin-top:6px;display:flex;justify-content:space-between}
   .miniseek{height:14px;background:#000;border:1px solid var(--line);border-radius:99px;overflow:hidden;margin-top:6px;cursor:pointer;position:relative}
   .miniseek i{display:block;height:100%;width:0%;background:var(--cyan);pointer-events:none}
@@ -323,8 +326,8 @@
   /* deck card compaction */
   .deckcard .dh{margin-bottom:2px}
   .deckcard .dname{font-size:17px}
-  .deckcard .dtitle{font-size:12.5px}
-  .deckcard .dartist{font-size:10.5px}
+  .deckcard .deck-meta-title{font-size:12.5px}
+  .deckcard .deck-meta-artist{font-size:10.5px}
   .miniseek{height:12px;margin-top:4px}
   .deckcard .dtime{margin-top:3px;font-size:10.5px}
   .deck-playstate{margin-top:3px;font-size:10.5px}
@@ -518,8 +521,8 @@
   <div class="console">
 <div class="deckcard" id="cardA">
           <div class="dh"><span class="dname">DECK A</span><span class="dstate" id="stateA">空</span></div>
-          <div class="dtitle" id="dtitleA">（未ロード）</div>
-          <div class="dartist" id="dartistA">—</div>
+          <input type="text" class="deck-meta deck-meta-title" id="inDeckTitleA" data-deck="0" placeholder="（未ロード）" aria-label="DECK A の曲名（編集できます）" disabled>
+          <input type="text" class="deck-meta deck-meta-artist" id="inDeckArtistA" data-deck="0" placeholder="アーティスト" aria-label="DECK A のアーティスト（編集できます）" disabled>
           <div class="miniseek" id="miniSeekA" title="タップでこのデッキだけシーク"><i id="dseekA"></i></div>
           <div class="dtime"><span id="dtimeA">0:00</span><span id="ddurA">0:00</span></div>
           <div class="deck-playstate"><span id="dplayA">—</span><span class="dim" id="droleA"></span></div>
@@ -579,7 +582,7 @@
         <button class="btn cyan" id="btnLoadA" type="button">A にロード</button>
         <button class="btn cyan" id="btnLoadB" type="button">B にロード</button>
       </div>
-      <p class="note" style="margin:6px 0 0">相手デッキの再生中でもスタンバイとして読み込めます。再生はデッキの再生ボタンか「LIVE再生」から。<b>プレイリストURLは読み込めません</b>（動画1本のURLで）。曲名・アーティストは動画タイトルから自動取得します（前半＝曲名・後半＝アーティスト、iTunes / Deezer / MusicBrainz照合、取れなければ動画タイトルそのまま）。</p>
+      <p class="note" style="margin:6px 0 0">相手デッキの再生中でもスタンバイとして読み込めます。再生はデッキの再生ボタンか「LIVE再生」から。<b>プレイリストURLは読み込めません</b>（動画1本のURLで）。曲名・アーティストは動画タイトルから自動取得します（前半＝曲名・後半＝アーティスト、iTunes / Deezer / MusicBrainz照合。表示する表記は動画タイトル・概要欄にあるものだけ）。</p>
 
       <label class="f" for="fileLtMedia">手元のファイルからロード（動画・音声ファイル／複数選択OK）</label>
       <input type="file" id="fileLtMedia" accept="video/*,audio/*,.mp4,.webm,.mov,.m4v,.mp3,.m4a,.wav,.ogg,.flac,.aac" multiple style="background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:8px;font-size:13px">
@@ -633,8 +636,8 @@
     </div>
 <div class="deckcard" id="cardB">
           <div class="dh"><span class="dname">DECK B</span><span class="dstate" id="stateB">空</span></div>
-          <div class="dtitle" id="dtitleB">（未ロード）</div>
-          <div class="dartist" id="dartistB">—</div>
+          <input type="text" class="deck-meta deck-meta-title" id="inDeckTitleB" data-deck="1" placeholder="（未ロード）" aria-label="DECK B の曲名（編集できます）" disabled>
+          <input type="text" class="deck-meta deck-meta-artist" id="inDeckArtistB" data-deck="1" placeholder="アーティスト" aria-label="DECK B のアーティスト（編集できます）" disabled>
           <div class="miniseek" id="miniSeekB" title="タップでこのデッキだけシーク"><i id="dseekB"></i></div>
           <div class="dtime"><span id="dtimeB">0:00</span><span id="ddurB">0:00</span></div>
           <div class="deck-playstate"><span id="dplayB">—</span><span class="dim" id="droleB"></span></div>
@@ -852,11 +855,7 @@
         <div><label class="f" for="inEvent">イベント名</label><input type="text" id="inEvent" value="ANIKURA PARTY"></div>
         <div><label class="f" for="inDj">DJ名（右上に表示）</label><input type="text" id="inDj" placeholder="例：DJ ○○"></div>
       </div>
-      <label class="f" style="margin-top:14px">現在の曲テロップを編集（入力すると即反映・履歴にも保存）</label>
-      <div class="row">
-        <div><label class="f" for="inEditTitle">曲名</label><input type="text" id="inEditTitle" placeholder="曲が流れると編集できます" disabled></div>
-        <div><label class="f" for="inEditArtist">アーティスト</label><input type="text" id="inEditArtist" placeholder="空欄OK" disabled></div>
-      </div>
+      <p class="note" style="margin:10px 0 0">曲名・アーティストは各デッキカードの表示欄から直接編集できます（即反映・履歴にも保存）。</p>
       <label class="f" style="margin-top:14px">表示のオン／オフ（ステージと出力ウィンドウに出る文字・写真）</label>
       <div class="row">
         <button class="btn cyan" id="btnOvlAllOn" type="button">すべてON</button>
@@ -3198,14 +3197,14 @@ function updateDeckCards(){
     card.classList.toggle("live", isLive);
     card.classList.toggle("stby", isStby);
     $("state"+suf).textContent=!has ? "空" : isLive ? "LIVE" : "STANDBY";
-    $("dtitle"+suf).textContent=has ? ((d.playlistId?"📋 ":d.fileUrl?"📁 ":"")+(d.title||"（タイトル未設定）")) : "（未ロード）";
-    $("dartist"+suf).textContent=has ? (d.artist||"—") : "—";
+    /* title/artist lines are the deck's edit boxes (syncDeckMetaFields) */
     var ps=$("dplay"+suf), role=$("drole"+suf);
     if(ps){ ps.textContent=deckStateLabel(d); ps.className=(d.state===2?"ps-paused":(isLive?"ps-live":"ps-stby")); }
     if(role){ role.textContent=!has ? "" : isLive ? "LIVE（ステージ送出中）" : "待機中（LIVEとは別に操作できます）"; }
   });
   var lv=liveDeck();
   $("liveDeckLabel").textContent="（DECK "+(lv.idx===0?"A":"B")+"）";
+  syncDeckMetaFields();
   var sb=stbyDeck();
   if(!S.xf.anim){
     $("mixerStatus").textContent=deckHasMedia(sb) ? ("スタンバイ："+(sb.title||"動画")+(sb.state===2?"（一時停止中・フェードで再開します）":"（フェード待ち）")) : "スタンバイは空です";
@@ -3447,67 +3446,78 @@ function setNowPlaying(title, artist){
   $("npArtist").textContent=artist||"";
   $("telopTitle").textContent=title;
   $("telopArtist").textContent=artist||"";
-  syncTelopEditFields();
+  syncDeckMetaFields();
   syncOverlays();
 }
-/* ---- hand-editing the LIVE telop title / artist ------------------
-   The edit boxes in the テロップ panel mirror the current song.
-   Typing applies immediately to the stage telop / NOW PLAYING and
-   (via syncOverlays) the output window, and is saved back into the
-   history entry as a hand-typed value: manualTitle/manualArtist
-   stop autoFillMeta from overwriting that side, including a lookup
-   that is already in flight. Load Track's own title/artist inputs
-   keep their separate role (naming the NEXT track at load time). */
-var _telopEditEntry=null;   /* entry the edit boxes currently mirror */
-function telopEditTarget(){
-  return S.nowEntry || (liveDeck() && liveDeck().entry) || null;
+/* ---- hand-editing title / artist on each deck card --------------
+   Each deck card's title/artist lines ARE the edit boxes, so a
+   standby track can be fixed before it goes live. Typing applies
+   immediately (stage telop / NOW PLAYING / output window when the
+   edited deck is LIVE) and is saved back into the history entry as
+   a hand-typed value: manualTitle/manualArtist stop autoFillMeta
+   from overwriting that side, including a lookup already in
+   flight. Load Track's own title/artist inputs keep their separate
+   role (naming the NEXT track at load time). */
+var _deckMetaEntry=[null,null]; /* entry each deck's boxes mirror */
+function deckMetaInputs(i){
+  var suf=i===0?"A":"B";
+  return { ti:$("inDeckTitle"+suf), ai:$("inDeckArtist"+suf) };
 }
-function syncTelopEditFields(){
-  var ti=$("inEditTitle"), ai=$("inEditArtist");
-  if(!ti || !ai) return;
-  var entry=telopEditTarget();
-  var has=!!S.nowTitle;
-  ti.disabled=!has; ai.disabled=!has;
-  if(!has){ ti.value=""; ai.value=""; _telopEditEntry=null; return; }
-  /* follow a song switch even mid-edit, but never rewrite the box
-     the user is typing in for the same song */
-  var switched=(entry!==_telopEditEntry);
-  if(switched || document.activeElement!==ti) ti.value=S.nowTitle||"";
-  if(switched || document.activeElement!==ai) ai.value=S.nowArtist||"";
-  _telopEditEntry=entry;
+function syncDeckMetaFields(){
+  if(!_deckMetaEntry) _deckMetaEntry=[null,null];
+  [0,1].forEach(function(i){
+    var d=S.decks[i]; if(!d) return;
+    var f=deckMetaInputs(i); if(!f.ti || !f.ai) return;
+    var has=deckHasMedia(d);
+    f.ti.disabled=!has; f.ai.disabled=!has;
+    if(!has){ f.ti.value=""; f.ai.value=""; _deckMetaEntry[i]=null; return; }
+    /* follow a song switch even mid-edit, but never rewrite the box
+       the user is typing in for the same song */
+    var switched=(d.entry!==_deckMetaEntry[i]);
+    if(switched || document.activeElement!==f.ti) f.ti.value=d.title||"";
+    if(switched || document.activeElement!==f.ai) f.ai.value=d.artist||"";
+    _deckMetaEntry[i]=d.entry;
+  });
 }
-function applyTelopEdit(){
-  var entry=telopEditTarget();
-  var t=$("inEditTitle").value, a=$("inEditArtist").value;
+function applyDeckMetaEdit(i){
+  var d=S.decks[i]; if(!d || !deckHasMedia(d)) return;
+  var f=deckMetaInputs(i);
+  var entry=d.entry||null;
+  var t=f.ti.value, a=f.ai.value;
   /* an emptied title box mid-retype keeps the old title on air;
      the artist may be blanked on purpose */
-  if(!t.trim()) t=S.nowTitle||"";
+  if(!t.trim()) t=(entry && entry.title) || d.title || "";
   if(entry){
     entry.title=t; entry.artist=a;
     entry.manualTitle=true; entry.manualArtist=true;
     entry.titlePending=false; entry.artistPending=false;
-    S.decks.forEach(function(d){ if(d.entry===entry){ d.title=t; d.artist=a; } });
-  } else if(liveDeck()){
-    liveDeck().title=t; liveDeck().artist=a;
+    S.decks.forEach(function(dd){ if(dd.entry===entry){ dd.title=t; dd.artist=a; } });
+  } else {
+    d.title=t; d.artist=a;
   }
-  S.nowTitle=t; S.nowArtist=a;
-  $("npTitle").textContent=t;
-  $("npArtist").textContent=a;
-  $("telopTitle").textContent=t;
-  $("telopArtist").textContent=a;
-  _telopEditEntry=entry;
+  if(d===liveDeck() || (entry && entry===S.nowEntry)){
+    S.nowTitle=t; S.nowArtist=a;
+    $("npTitle").textContent=t;
+    $("npArtist").textContent=a;
+    $("telopTitle").textContent=t;
+    $("telopArtist").textContent=a;
+  }
+  _deckMetaEntry[i]=entry;
   renderHistory(); updateDeckCards(); syncOverlays();
 }
-["inEditTitle","inEditArtist"].forEach(function(id){
-  $(id).addEventListener("input", applyTelopEdit);
-  $(id).addEventListener("change", function(){
-    /* settle trimmed values once typing is done */
-    var entry=telopEditTarget();
-    var t=$("inEditTitle").value.trim() || S.nowTitle || "";
-    var a=$("inEditArtist").value.trim();
-    $("inEditTitle").value=t; $("inEditArtist").value=a;
-    applyTelopEdit();
-    if(entry) toast("テロップを更新しました（履歴にも保存）");
+[0,1].forEach(function(i){
+  var f=deckMetaInputs(i);
+  [f.ti,f.ai].forEach(function(el){
+    if(!el) return;
+    el.addEventListener("input", function(){ applyDeckMetaEdit(i); });
+    el.addEventListener("change", function(){
+      /* settle trimmed values once typing is done */
+      var d=S.decks[i];
+      f.ti.value=f.ti.value.trim() || (d && d.title) || "";
+      f.ai.value=f.ai.value.trim();
+      applyDeckMetaEdit(i);
+      if(d && d.entry) toast("曲名・アーティストを更新しました（履歴にも保存）");
+    });
   });
 });
 function syncOverlays(){
@@ -3976,7 +3986,13 @@ function makeEntry(title, artist, source){
       LiSA」 -> 「紅蓮華 / LiSA」), as long as the evidence is
       solid: an exact-pair search whose top hit anchors on the
       other side, a MusicBrainz alias match, or (weakly) an
-      exact-pair top hit that is Japanese on both sides.
+      exact-pair top hit that is Japanese on both sides. BUT the
+      adopted notation must appear in the video title or its
+      description (user rule): a converted notation the video never
+      writes is rejected at adoption time and the judged-from-title
+      result is shown instead. The description comes from Data API
+      videos.list (snippet.description, 1 quota unit) when the user
+      has an API key set; without a key only the title counts.
    If no confident match is found (rate limits, network failure, or
    simply no database hit), the best title/artist pair judged from
    the video title itself is shown instead, so a lookup failure does
@@ -4166,6 +4182,21 @@ punctuation and decoration (☆ ♪ 〜 …) cannot break a match */
 try{ t=t.normalize("NFKC");}catch(e){}
 return t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,"");
 }
+/* Allowed-notation gate (user rule): an auto-adopted song title /
+   artist must actually appear, as wording, in the YouTube video
+   title or its description. Case, full/half-width, spacing and
+   symbol differences are folded by normForMatch; a different word
+   (e.g. a Japanese notation converted from romaji that the video
+   itself never writes) is not adopted. Hand-edited values are
+   exempt — the caller only gates auto-filled sides. */
+function allowedMetaNorms(rawTitle, description){
+return [normForMatch(rawTitle||""), normForMatch(description||"")];
+}
+function notationInAllowedText(value, allowedNorms){
+var n=normForMatch(value||"");
+if(!n || !allowedNorms) return false;
+return allowedNorms.some(function(a){ return !!a && a.indexOf(n)>=0; });
+}
 function titleMatchScore(a, b){
 var na=normForMatch(a), nb=normForMatch(b);
 if(!na ||!nb) return 0;
@@ -4313,7 +4344,7 @@ return "";
    from the video title itself is displayed (user decision), instead
    of discarding a correct parse and showing the raw video title.
    A title-only judgement is shown as judged too (user decision
-   2026-12-13, reverting a brief pair-only gate: the telop edit
+   2026-12-13, reverting a brief pair-only gate: the deck-card edit
    boxes let the user fix a half parse by hand instead).
    Confidence is graded by how the pair was derived: an exact
    segment / アーティスト「曲名」 pair is trusted, the house split
@@ -4964,23 +4995,58 @@ return new Promise(function(r){ setTimeout(r, 300);});
 });
 return p;
 }
+/* Video description via Data API videos.list (part=snippet,
+   1 quota unit per video), used only as allowed-notation text for
+   the gate above. Needs the user's own API key (Search panel,
+   localStorage); without a key or on failure the title alone is
+   the allowed text. Results are cached per video, and the Search
+   durations call fills the same cache for its whole result list,
+   so loading from Search usually costs no extra unit. */
+var _ytDescCache={};
+function fetchVideoDescription(videoId){
+if(!videoId) return Promise.resolve("");
+if(Object.prototype.hasOwnProperty.call(_ytDescCache, videoId))
+return Promise.resolve(_ytDescCache[videoId]);
+var key="";
+try{ key=(localStorage.getItem("anikuravj.ytApiKey")||"").trim(); }catch(e){}
+if(!key) return Promise.resolve("");
+var url="https://www.googleapis.com/youtube/v3/videos?part=snippet&id="
++encodeURIComponent(videoId)
++"&fields=items(snippet(description))&key="+encodeURIComponent(key);
+return fetchJsonT(url, 6000, "YouTube videos.list description").then(function(j){
+var desc="";
+if(j && j.items && j.items[0] && j.items[0].snippet)
+desc=j.items[0].snippet.description||"";
+desc=ytDecodeEntities(desc);
+_ytDescCache[videoId]=desc;
+return desc;
+}).catch(function(){ return ""; });
+}
 function fetchVideoTitle(entry){
 /* Search-loaded entries already carry the exact video title and
 channel from the Data API snippet: use them directly instead of
-depending on an oEmbed round-trip that can only fail. */
+depending on an oEmbed round-trip that can only fail. The
+description is still fetched (or taken from the Search cache)
+for the allowed-notation gate. */
+var descPromise=(entry.rawDescription!=null)
+? Promise.resolve(entry.rawDescription)
+: fetchVideoDescription(entry.videoId);
 if(entry.rawVideoTitle){
 metaLog("using search snippet title:", entry.rawVideoTitle);
-return Promise.resolve({ title:entry.rawVideoTitle, author_name:entry.rawChannelTitle||""});
+return descPromise.then(function(desc){
+return { title:entry.rawVideoTitle, author_name:entry.rawChannelTitle||"", description:desc||""};
+});
 }
 var watch="https://www.youtube.com/watch?v="+entry.videoId;
-return fetchJsonT("https://www.youtube.com/oembed?url="+encodeURIComponent(watch)+"&format=json", 6000, "YouTube oEmbed")
+var titlePromise=fetchJsonT("https://www.youtube.com/oembed?url="+encodeURIComponent(watch)+"&format=json", 6000, "YouTube oEmbed")
 .then(function(j){
 if(j && j.title) return j;
 metaLog("oEmbed gave no title, trying noembed proxy");
 return fetchJsonT("https://noembed.com/embed?url="+encodeURIComponent(watch), 6000, "noembed");
-})
-.then(function(j){
-if(j && j.title) return { title:j.title, author_name:j.author_name||""};
+});
+return Promise.all([titlePromise, descPromise]).then(function(res){
+var j=res[0];
+if(j && j.title) return { title:j.title, author_name:j.author_name||"", description:res[1]||""};
 metaLog("could not fetch video title for", entry.videoId);
 return null;
 });
@@ -4996,13 +5062,44 @@ var title= needTitle? (split? split.title: ""): entry.title;
 var artist= needArtist? (split? split.artist: ""): entry.artist;
 if(needTitle &&!title) title=(j && j.title) || "YouTube動画（タイトル未設定）";
 if(needArtist &&!artist && j && j.author_name) artist=cleanArtistName(j.author_name);
+var allowedNorms=(j && j.title)? allowedMetaNorms(j.title, j.description||""): null;
+var enforceAllowed=function(t2, a2){
+/* Allowed-notation gate: an auto-filled side whose wording does
+not appear in the video title or description is not adopted —
+the result judged from the title itself is shown instead.
+Hand-typed / hand-edited sides are exempt. */
+if(!allowedNorms) return [t2, a2];
+var judgedCache=null;
+var getJudged=function(){
+if(judgedCache===null)
+judgedCache=judgedMetaFallback(j.title, j.author_name||"",
+needTitle? null: title, needArtist? null: artist) || false;
+return judgedCache || null;
+};
+if(needTitle && !entry.manualTitle && t2
+&& !notationInAllowedText(t2, allowedNorms)){
+var jt=getJudged();
+var fb=(jt && notationInAllowedText(jt.title, allowedNorms))? jt.title: j.title;
+metaLog("title notation not in video title/description, not adopting:", t2, "->", fb);
+t2=fb;
+}
+if(needArtist && !entry.manualArtist && a2
+&& !notationInAllowedText(a2, allowedNorms)){
+var ja=getJudged();
+var fa=(ja && ja.artist && notationInAllowedText(ja.artist, allowedNorms))? ja.artist: "";
+metaLog("artist notation not in video title/description, not adopting:", a2, "->", fa||"(no artist)");
+a2=fa;
+}
+return [t2, a2];
+};
 var apply=function(t2, a2){
-/* a side the user hand-edited in the telop edit boxes while this
+var gated=enforceAllowed(t2, a2); t2=gated[0]; a2=gated[1];
+/* a side the user hand-edited on the deck card while this
 lookup was in flight wins over the lookup result */
 if(entry.manualTitle) t2=entry.title;
 if(entry.manualArtist) a2=entry.artist;
 entry.title=t2; entry.artist=a2||"";
-delete entry.rawVideoTitle; delete entry.rawChannelTitle;
+delete entry.rawVideoTitle; delete entry.rawChannelTitle; delete entry.rawDescription;
 S.decks.forEach(function(d){ if(d.entry===entry){ d.title=entry.title; d.artist=entry.artist;}});
 renderHistory(); syncOverlays(); updateDeckCards();
 if(S.nowEntry===entry) setNowPlaying(entry.title, entry.artist);
@@ -5077,7 +5174,7 @@ var adoptErr=!!judgedErr;
 if(needTitle && !entry.manualTitle) entry.title=adoptErr? judgedErr.title: (rawT || "YouTube動画（タイトル未設定）");
 if(needArtist && !entry.manualArtist) entry.artist=adoptErr? (judgedErr.artist||""): "";
 }
-delete entry.rawVideoTitle; delete entry.rawChannelTitle;
+delete entry.rawVideoTitle; delete entry.rawChannelTitle; delete entry.rawDescription;
 try{
 S.decks.forEach(function(d){ if(d.entry===entry){ d.title=entry.title; d.artist=entry.artist;}});
 renderHistory(); syncOverlays(); updateDeckCards();
@@ -6164,11 +6261,13 @@ function ytEntryFromResult(videoId, snippet){
     e.titlePending=true;
     if(rawTitle) e.rawVideoTitle=rawTitle;
     e.rawChannelTitle=ytDecodeEntities(sn.channelTitle||"").trim();
+    if(Object.prototype.hasOwnProperty.call(_ytDescCache, videoId))
+      e.rawDescription=_ytDescCache[videoId];
   }
   return e;
 }
 /* Video lengths for the result rows: one videos.list call
-   (part=contentDetails, 1 quota unit) for all ids at once.
+   (part=contentDetails,snippet, 1 quota unit) for all ids at once.
    Best-effort only — on any failure the rows just show no length. */
 var ytSearchSeq=0;
 function ytFmtDuration(iso){
@@ -6185,13 +6284,18 @@ function ytFetchDurations(items, seq){
   if(!ids.length) return;
   var key=ytGetKey();
   if(!key) return;
-  var url="https://www.googleapis.com/youtube/v3/videos?part=contentDetails&id="
-    +encodeURIComponent(ids.join(","))+"&key="+encodeURIComponent(key);
+  var url="https://www.googleapis.com/youtube/v3/videos?part=contentDetails,snippet&id="
+    +encodeURIComponent(ids.join(","))
+    +"&fields=items(id,contentDetails/duration,snippet/description)"
+    +"&key="+encodeURIComponent(key);
   fetch(url).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
     if(!j || seq!==ytSearchSeq) return;
     var byId={};
     (j.items||[]).forEach(function(v){
       byId[v.id]=ytFmtDuration(v.contentDetails && v.contentDetails.duration);
+      /* descriptions ride along in the same 1-unit call and feed
+         the allowed-notation gate when a result is loaded */
+      if(v.snippet) _ytDescCache[v.id]=ytDecodeEntities(v.snippet.description||"");
     });
     var badges=$("ytResultList").querySelectorAll(".yt-dur[data-vid]");
     for(var i=0;i<badges.length;i++){
