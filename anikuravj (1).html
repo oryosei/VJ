@@ -1043,7 +1043,7 @@ S.sqParticles=[]; S.wipeBars=[]; S.wipeNextAt=0; S.uiItems=[];
   for(var u=0;u<30;u++) S.uiItems.push({x:Math.random(),y:0.04+Math.random()*0.92,type:types[u%types.length],dir:Math.random()<0.5?1:-1,sp:0.018+Math.random()*0.045,sz:0.6+Math.random()*0.9,a:0.35+Math.random()*0.6,shade:150+Math.floor(Math.random()*106)});
 })();
 /* ---- dual deck state (YouTube-VJ style) ---- */
-function mkDeck(idx){ return { idx:idx, player:null, videoId:null, playlistId:null, fileUrl:null, fileKind:null, fileEl:null, title:"", artist:"", entry:null, state:-1, token:0, ready:false, rawMode:true, ended:false, embedHost:"www.youtube.com", _altHostTried:false, _pendingOpts:null, _t:0, _d:0, _tAt:0, _rate:1, _posPlay:false, _seekCmdAt:0, _wantPlay:false, _lastPlayCmdAt:0, _lastPauseCmdAt:0, _volSentKey:null, _volSentAt:0, _playAsserted:false, userPaused:false, _wasPlaying:false }; }
+function mkDeck(idx){ return { idx:idx, player:null, videoId:null, playlistId:null, fileUrl:null, fileKind:null, fileEl:null, title:"", artist:"", entry:null, state:-1, token:0, ready:false, rawMode:true, ended:false, embedHost:"www.youtube.com", _altHostTried:false, _pendingOpts:null, _t:0, _d:0, _tAt:0, _rate:1, _posPlay:false, _seekCmdAt:0, _wantPlay:false, _lastPlayCmdAt:0, _lastPauseCmdAt:0, _volSentKey:null, _volSentAt:0, _playAsserted:false, _mutedFallback:false, userPaused:false, _wasPlaying:false }; }
 S.decks=[mkDeck(0), mkDeck(1)];
 S.live=0;
 S.xf={ t:0, anim:null };           /* crossfader position 0..1 (0 = live deck full) */
@@ -1389,7 +1389,7 @@ function initOutputReceiver(){
     });
     return want;
   }
-  function cmdDeck(di, func, args){
+  function cmdDeck(di, func, args, force){
     var d=R[di]; if(!d.videoId && !d.playlistId && !d.fileUrl) return;
     var nowC=performance.now();
     /* Never re-send a play/pause transition the player is already in:
@@ -1399,10 +1399,29 @@ function initOutputReceiver(){
        only; it must not look like a fresh press of Play. The recent-
        command guard also covers the window before the first state
        event for a play we have just issued comes back. */
-    if(func==="playVideo" && (d.state===1 || (d.state===3 && d._wantPlay) ||
-        (d._wantPlay && d.state!==2 && d.state!==0 && nowC-(d._lastPlayCmdAt||0)<1500))) return;
-    if(func==="pauseVideo" && (d.state===2 ||
+    /* force = an explicit user press (the notice "再生する" button in
+       THIS window, or a play button on the controller forwarded with
+       force): never suppress it. The guard exists to stop redundant
+       machine-issued plays flashing the centre glyph; a human pressing
+       play while the deck is not actually playing must always get a
+       real playVideo through, even if our cached state says 1/3. */
+    if(!force && func==="playVideo" && (d.state===1 || (d.state===3 && d._wantPlay) ||
+        (d._wantPlay && d.state!==2 && d.state!==0 && d._lastPlayCmdAt>0 && nowC-d._lastPlayCmdAt<1500))) return;
+    if(!force && func==="pauseVideo" && (d.state===2 ||
         (!d._wantPlay && d._lastPauseCmdAt && nowC-d._lastPauseCmdAt<1500))) return;
+    if(!d.ready){
+      /* Queue only until onReady / loadedmetadata, WITHOUT stamping
+         _lastPlayCmdAt yet: stamping here made the queue replay (and
+         the onReady play right after it) look like a redundant play
+         issued <1.5s ago, so the guard above suppressed the very
+         first real playVideo and the deck sat paused. Intent
+         (_wantPlay) is recorded; the timestamp is stamped when the
+         command is actually delivered on replay. */
+      if(func==="playVideo") d._wantPlay=true;
+      else if(func==="pauseVideo") d._wantPlay=false;
+      d.queue.push([func,args,force]);
+      return;
+    }
     /* same ground-truth stamping as the controller's deckCmd: a seek /
        rate / play / pause command updates the position clock at once,
        so the time reports below never lag a full report cycle behind
@@ -1411,13 +1430,6 @@ function initOutputReceiver(){
     else if(func==="setPlaybackRate" && args && typeof args[0]==="number"){ d._t=repT(d); d._tAt=nowC; d._rate=args[0]; }
     else if(func==="playVideo"){ d._t=repT(d); d._tAt=nowC; d._posPlay=true; d._wantPlay=true; d._lastPlayCmdAt=nowC; }
     else if(func==="pauseVideo"){ d._t=repT(d); d._tAt=nowC; d._posPlay=false; d._wantPlay=false; d._lastPauseCmdAt=nowC; }
-    if(!d.ready){
-      /* Queue only until onReady / loadedmetadata. The old code both
-         queued AND sent immediately, so every pre-ready seek/play was
-         delivered twice when the queue replayed. */
-      d.queue.push([func,args]);
-      return;
-    }
     if(d.vid){
       /* local-file deck: run the command on the <video> element
          (YouTube-only commands are no-ops here) */
@@ -1487,7 +1499,7 @@ function initOutputReceiver(){
       if(d.pRate) cmdDeck(di,"setPlaybackRate",[d.pRate]);
       var q=d.queue; d.queue=[];
       var qw=queuedWantPlay(q);
-      q.forEach(function(c){ cmdDeck(di,c[0],c[1]); });
+      q.forEach(function(c){ cmdDeck(di,c[0],c[1],c[2]); });
       if(qw===false || (qw===null && d.pCue)) cmdDeck(di,"pauseVideo",[]);
       else cmdDeck(di,"playVideo",[]);
       rpost({vj:1,type:"ready",deck:di});
@@ -1503,6 +1515,36 @@ function initOutputReceiver(){
     });
     v.addEventListener("error", function(){ if(d.token===tok) rpost({vj:1,type:"error",deck:di,code:"file"}); });
   }
+  var oMutedFallback=false, oPlayCheckTimer=null;
+  function localPlayFromNotice(){
+    var di=liveIdx, d=R[di];
+    notice.style.display="none";
+    oMutedFallback=false;
+    if(oPlayCheckTimer){ clearTimeout(oPlayCheckTimer); oPlayCheckTimer=null; }
+    cmdDeck(di,"unMute",[],true);
+    cmdDeck(di,"playVideo",[],true);
+    var tries=0;
+    var check=function(){
+      oPlayCheckTimer=null;
+      if(d.state===1){ rpost({vj:1,type:"sound-on",deck:di}); return; }
+      if(d.state===3 && tries<2){ tries++; oPlayCheckTimer=setTimeout(check,1400); return; }
+      /* Sound-on playback still refused: at least get the picture
+         moving muted, tell the controller not to unMute behind our
+         back (its volume watchdog unMuting without a gesture can
+         pause the deck again), and offer a sound-on retry button —
+         that click is again a gesture in this window. */
+      oMutedFallback=true;
+      cmdDeck(di,"mute",[],true);
+      cmdDeck(di,"playVideo",[],true);
+      rpost({vj:1,type:"muted-fallback",deck:di});
+      showNotice({
+        title:"音声なしで再生しています",
+        msg:"ブラウザが音声付き再生を止めたため、映像だけ先に再生しています。「音声を出して再生する」を押すと音が出ます。",
+        buttons:[{label:"▶ 音声を出して再生する", kind:"play"}]
+      });
+    };
+    oPlayCheckTimer=setTimeout(check,1400);
+  }
   function showNotice(spec){
     notice.innerHTML="";
     var t=document.createElement("div"); t.textContent=spec.title; t.style.cssText="font-weight:900;font-size:22px;line-height:1.3";
@@ -1513,7 +1555,19 @@ function initOutputReceiver(){
       spec.buttons.forEach(function(b, i){
         var btn=document.createElement("button"); btn.type="button"; btn.textContent=b.label;
         btn.style.cssText="min-height:40px;padding:8px 14px;border-radius:8px;border:1px solid "+(i===0?"#00e5ff":"#555")+";background:"+(i===0?"#00e5ff":"#16161f")+";color:"+(i===0?"#03181c":"#fff")+";font-weight:700;cursor:pointer";
-        btn.addEventListener("click", function(){ rpost({vj:1,type:"notice-action",kind:b.kind,arg:b.arg}); });
+        btn.addEventListener("click", function(){
+          /* "再生する" must start playback HERE, synchronously inside
+             this click: the click is the user gesture that lifts the
+             browser's autoplay block in this window. The old code only
+             posted notice-action to the controller and waited for a
+             playVideo to come back — by then the gesture was gone, so
+             Edge/Chrome kept refusing sound-on playback and nothing
+             started (controller play button had the same problem: its
+             gesture lives in the other window). Play locally first,
+             then still notify the controller so its state/UI sync. */
+          if(b.kind==="play") localPlayFromNotice();
+          rpost({vj:1,type:"notice-action",kind:b.kind,arg:b.arg});
+        });
         row.appendChild(btn);
       });
       notice.appendChild(row);
@@ -1526,7 +1580,7 @@ function initOutputReceiver(){
       if(m._cmdSeq!=null){ if(m._cmdSeq<=lastCmdSeq) return; lastCmdSeq=m._cmdSeq; }
       if(m.type==="load"){ if(m.live!=null) liveIdx=m.live; if(m.fileUrl) buildFileInto(m.deck, m.fileUrl, m.fileKind, (m.seekTo!=null?m.seekTo:null), (m.rate||null), !!m.cue); else buildInto(m.deck, m.videoId, m.host, (m.seekTo!=null?m.seekTo:null), (m.rate||null), (m.playlistId||null), (typeof m.cc==="number"?m.cc:null), !!m.cue); applyXf(); }
       else if(m.type==="clear"){ var dc=R[m.deck]; dc.videoId=null; dc.playlistId=null; dc.fileUrl=null; dc.fileKind=null; if(dc.vid){ try{ dc.vid.pause(); }catch(e){} } dc.vid=null; dc.token++; dc.ready=false; dc.state=-1; dc._posPlay=false; dc._wantPlay=false; dc._lastPlayCmdAt=0; dc._lastPauseCmdAt=0; dc.queue=[]; layers[m.deck].innerHTML=""; }
-      else if(m.type==="cmd"){ cmdDeck(m.deck, m.func, m.args); }
+      else if(m.type==="cmd"){ cmdDeck(m.deck, m.func, m.args, !!m.force); }
       else if(m.type==="xf"){ xfT=m.t; if(m.live!=null) liveIdx=m.live; if(m.op) xfOp=m.op; applyXf(); }
       else if(m.type==="fx"){ fxBox.style.filter=m.filter||""; fxBox.style.transform=m.transform||""; }
       else if(m.type==="clip"){ fxBox.style.clipPath=m.clip||""; }
@@ -1562,7 +1616,7 @@ function initOutputReceiver(){
       if(d.pRate) cmdDeck(di,"setPlaybackRate",[d.pRate]);
       var q=d.queue; d.queue=[];
       var qw=queuedWantPlay(q);
-      q.forEach(function(c){ cmdDeck(di,c[0],c[1]); });
+      q.forEach(function(c){ cmdDeck(di,c[0],c[1],c[2]); });
       if(qw===false || (qw===null && d.pCue)) cmdDeck(di,"pauseVideo",[]);
       else cmdDeck(di,"playVideo",[]);
       [600,1800].forEach(function(ms){ setTimeout(function(){
@@ -1629,7 +1683,7 @@ function initOutputReceiver(){
   setInterval(function(){ if(++_pollCmdTick%6===0) pollCmd(); }, 900);
   setInterval(function(){
     for(var i=0;i<2;i++){
-      if(R[i].videoId || R[i].playlistId || R[i].fileUrl){ pingDeck(i); rpost({vj:1,type:"time",deck:i,t:repT(R[i]),d:R[i]._d||0}); }
+      if(R[i].videoId || R[i].playlistId || R[i].fileUrl){ pingDeck(i); rpost({vj:1,type:"time",deck:i,t:repT(R[i]),d:R[i]._d||0,state:R[i].state}); }
     }
   }, 700);
   rpost({vj:1,type:"out-ready"});
@@ -1710,7 +1764,15 @@ function handleProjEvent(m){
   if(m.type==="ready"){ onRawReady(deck); }
   else if(m.type==="state"){ onDeckState(deck, m.state); }
   else if(m.type==="error"){ onDeckError(deck, m.code, deck.videoId); }
-  else if(m.type==="time"){ posReport(deck, m.t); if(typeof m.d==="number" && m.d>0) deck._d=m.d; }
+  else if(m.type==="muted-fallback"){ deck._mutedFallback=true; }
+  else if(m.type==="sound-on"){ if(deck._mutedFallback){ deck._mutedFallback=false; applyVolumes(true); } }
+  else if(m.type==="time"){
+    /* the periodic time report also carries the player state, so a
+       single lost transition report no longer leaves the cached
+       state stale forever (which also fed the redundant-play guard) */
+    if(typeof m.state==="number" && m.state!==deck.state) onDeckState(deck, m.state);
+    posReport(deck, m.t); if(typeof m.d==="number" && m.d>0) deck._d=m.d;
+  }
 }
 function pollBusEvt(){
   if(!LS_OK) return;
@@ -1756,7 +1818,12 @@ function onVjMessage(e){
     if(IS_STANDALONE && !S._initApplied) applyInitState(m);
     return;
   }
-  if(!S.outWin || e.source!==S.outWin) return;
+  if(S.outputMode!=="window") return;
+  /* Adopt the sender as the output window if our reference was lost
+     or replaced (controller reload, window reopened by hand): dropping
+     its events here meant notice-action / state / ready from a live
+     output window were silently ignored. */
+  if(e.source && e.source!==S.outWin){ S.outWin=e.source; }
   handleProjEvent(m);
 }
 window.addEventListener("message", onVjMessage);
@@ -2321,7 +2388,7 @@ function posReport(deck, t){
   }
   deck._t=t; deck._tAt=now;
 }
-function deckCmd(deck, func, args){
+function deckCmd(deck, func, args, force){
   /* Seek operations (Adjust ±0.1s, seek bars, hot cues, A-B loop,
      Bridge align, auto-sync correction) must move the position only.
      YouTube flashes its centre ▶ glyph when playVideo is re-sent to a
@@ -2338,13 +2405,23 @@ function deckCmd(deck, func, args){
      after such seeks, so seeks always go out exactly as the
      caller specified (allowSeekAhead=true) again. Do not
      reintroduce the false rewrite. */
-  if(func==="playVideo" && !deck.userPaused && (deck.state===1 || (deck.state===3 && deck._wantPlay) ||
-      (deck._wantPlay && deck.state!==2 && deck.state!==0 && nowCmd-(deck._lastPlayCmdAt||0)<1500))) return false;
-  if(func==="pauseVideo" && (deck.state===2 ||
+  /* force = explicit user press of a play/pause button: never
+     suppress. Cached state can be stale (a lost state report from
+     the output window), and a human pressing play on a deck that is
+     not actually playing must always get a real command through. */
+  if(!force && func==="playVideo" && !deck.userPaused && (deck.state===1 || (deck.state===3 && deck._wantPlay) ||
+      (deck._wantPlay && deck.state!==2 && deck.state!==0 && deck._lastPlayCmdAt>0 && nowCmd-deck._lastPlayCmdAt<1500))) return false;
+  if(!force && func==="pauseVideo" && (deck.state===2 ||
       (!deck._wantPlay && deck._lastPauseCmdAt && nowCmd-deck._lastPauseCmdAt<1500))) return false;
   var sent=false;
   if(S.outputMode==="window"){
-    if(S.outWin && !S.outWin.closed){ postToOut({vj:1,type:"cmd",deck:deck.idx,func:func,args:args||[]}); sent=true; }
+    /* Always go through postToOut: it delivers by postMessage when the
+       window reference is alive AND via the localStorage bus for a
+       bus-only follower. Gating on S.outWin here silently dropped
+       every command (including play) when the reference was lost
+       while the output window itself was still open. */
+    postToOut({vj:1,type:"cmd",deck:deck.idx,func:func,args:args||[],force:!!force});
+    sent=!!((S.outWin && !S.outWin.closed) || LS_OK);
   }
   else if(deck.player && typeof deck.player[func]==="function"){
     try{ deck.player[func].apply(deck.player, args||[]); sent=true; }catch(e){}
@@ -2372,7 +2449,7 @@ function deckCmd(deck, func, args){
   if(sent) stampCmdPos(deck, func, args);
   return sent;
 }
-function ytCmd(func){ deckCmd(liveDeck(), func, []); }
+function ytCmd(func, force){ deckCmd(liveDeck(), func, [], force); }
 /* ---- ±0.1s Adjust by playback-rate nudge (no seek) ----
    A 0.1s seek makes the player re-buffer, which flashes the centre
    play glyph in the output window even though only seekTo is sent
@@ -2453,7 +2530,7 @@ function clearDeck(deck){
   deck.token++;
   if(S.previewDeck===deck.idx) S.previewDeck=-1;
   if(S.previewAudioDeck===deck.idx) S.previewAudioDeck=-1;
-  deck.videoId=null; deck.playlistId=null; deck.fileUrl=null; deck.fileKind=null; deck.title=""; deck.artist=""; deck.entry=null; deck.state=-1; deck.ended=false; deck.rawMode=true; deck.embedHost="www.youtube.com"; deck._altHostTried=false; deck._pendingOpts=null; deck.userPaused=false; deck._wasPlaying=false; deck._posPlay=false; deck._wantPlay=false; deck._lastPlayCmdAt=0; deck._lastPauseCmdAt=0; deck._volSentKey=null; deck._volSentAt=0; deck._muteSent=null; deck._playAsserted=false;
+  deck.videoId=null; deck.playlistId=null; deck.fileUrl=null; deck.fileKind=null; deck.title=""; deck.artist=""; deck.entry=null; deck.state=-1; deck.ended=false; deck.rawMode=true; deck.embedHost="www.youtube.com"; deck._altHostTried=false; deck._pendingOpts=null; deck.userPaused=false; deck._wasPlaying=false; deck._posPlay=false; deck._wantPlay=false; deck._lastPlayCmdAt=0; deck._lastPauseCmdAt=0; deck._volSentKey=null; deck._volSentAt=0; deck._muteSent=null; deck._playAsserted=false; deck._mutedFallback=false;
   if(S.outputMode==="window") postToOut({vj:1, type:"clear", deck:deck.idx});
   var w=deckWrap(deck); if(w) w.innerHTML="";
   if(deck===liveDeck()){ S.currentVideoId=null; S.expectPlaying=false; }
@@ -2538,11 +2615,18 @@ function applyVolumes(force){
        an unMute+setVolume pair each time. Forced calls (user actions,
        first playback, fade finish) still assert both, as before. */
     var wantMuted=(v===0);
-    if(force===false && d._muteSent===wantMuted){
+    if(v>0 && d._mutedFallback){
+      /* output window is playing muted because sound-on playback was
+         refused there; unMuting from here (no user gesture in that
+         window) can pause it again. Keep the volume value ready and
+         wait for the output window's sound-on retry to clear this. */
       deckCmd(d, "setVolume", [v]);
-    } else if(v>0){ deckCmd(d, "unMute", []); deckCmd(d, "setVolume", [v]); }
-    else { deckCmd(d, "setVolume", [0]); deckCmd(d, "mute", []); }
-    d._muteSent=wantMuted;
+      d._muteSent=true;
+    } else if(force===false && d._muteSent===wantMuted){
+      deckCmd(d, "setVolume", [v]);
+      d._muteSent=wantMuted;
+    } else if(v>0){ deckCmd(d, "unMute", []); deckCmd(d, "setVolume", [v]); d._muteSent=wantMuted; }
+    else { deckCmd(d, "setVolume", [0]); deckCmd(d, "mute", []); d._muteSent=wantMuted; }
   });
   syncMuteUi();
 }
@@ -2708,7 +2792,7 @@ function onRawReady(deck){
 }
 function sendRemoteLoad(deck, id, opts){
   opts=opts||{};
-  if(S.outWin && !S.outWin.closed && S.outReady){
+  if(S.outReady){
     postToOut({vj:1, type:"load", deck:deck.idx, videoId:id, playlistId:deck.playlistId||null, fileUrl:deck.fileUrl||null, fileKind:deck.fileKind||null, host:deck.embedHost, live:S.live, cc:0,
       seekTo:(opts.seekTo!=null?opts.seekTo:null), rate:(opts.rate||null), cue:!!opts.cue});
   } else {
@@ -2717,7 +2801,7 @@ function sendRemoteLoad(deck, id, opts){
   }
 }
 function flushRemote(){
-  if(!S.outWin || S.outWin.closed) return;
+  if(S.outputMode!=="window") return; /* bus-only follower: postToOut still delivers */
   var first=!S.outReady;
   S.outReady=true;
   var did=false;
@@ -2764,14 +2848,14 @@ function mountDeck(deck, id, opts){
   deck.player=null; deck.rawMode=true;
   if(S.outputMode==="window"){
     /* the player lives in the standalone output page: forward the load */
-    deck.ended=false; deck.state=-1; deck.ready=false; deck._readyFlag=false; deck._wantPlay=false; deck._lastPlayCmdAt=0; deck._lastPauseCmdAt=0; deck._volSentKey=null; deck._volSentAt=0; deck._muteSent=null; deck._playAsserted=false;
+    deck.ended=false; deck.state=-1; deck.ready=false; deck._readyFlag=false; deck._wantPlay=false; deck._lastPlayCmdAt=0; deck._lastPauseCmdAt=0; deck._volSentKey=null; deck._volSentAt=0; deck._muteSent=null; deck._playAsserted=false; deck._mutedFallback=false;
     deck._t=(opts.seekTo!=null?opts.seekTo:0); deck._d=0; deck._tAt=performance.now(); deck._rate=(opts.rate||S.rate||1); deck._posPlay=false; deck._seekCmdAt=0;
     deck._pendingOpts=opts;
     sendRemoteLoad(deck, id, opts);
     if(deck===liveDeck()) startWatchdog(deck, id);
     return;
   }
-  deck.ended=false; deck.state=-1; deck.ready=false; deck._readyFlag=false; deck._wantPlay=false; deck._lastPlayCmdAt=0; deck._lastPauseCmdAt=0; deck._volSentKey=null; deck._volSentAt=0; deck._muteSent=null; deck._playAsserted=false;
+  deck.ended=false; deck.state=-1; deck.ready=false; deck._readyFlag=false; deck._wantPlay=false; deck._lastPlayCmdAt=0; deck._lastPauseCmdAt=0; deck._volSentKey=null; deck._volSentAt=0; deck._muteSent=null; deck._playAsserted=false; deck._mutedFallback=false;
   deck._t=0; deck._d=0; deck._tAt=performance.now(); deck._rate=(opts.rate||S.rate||1); deck._posPlay=false; deck._seekCmdAt=0; deck._pendingOpts=opts;
   var wrap=deckWrap(deck);
   if(!wrap) return;
@@ -2854,7 +2938,7 @@ function mountFileDeck(deck, opts){
   if(!url) return;
   deck._cc=0;
   deck.player=null; deck.rawMode=true;
-  deck.ended=false; deck.state=-1; deck.ready=false; deck._readyFlag=false; deck._wantPlay=false; deck._lastPlayCmdAt=0; deck._lastPauseCmdAt=0; deck._volSentKey=null; deck._volSentAt=0; deck._muteSent=null; deck._playAsserted=false;
+  deck.ended=false; deck.state=-1; deck.ready=false; deck._readyFlag=false; deck._wantPlay=false; deck._lastPlayCmdAt=0; deck._lastPauseCmdAt=0; deck._volSentKey=null; deck._volSentAt=0; deck._muteSent=null; deck._playAsserted=false; deck._mutedFallback=false;
   deck._t=(opts.seekTo!=null?opts.seekTo:0); deck._d=0; deck._tAt=performance.now(); deck._rate=(opts.rate||S.rate||1); deck._posPlay=false; deck._seekCmdAt=0;
   deck._pendingOpts=opts;
   if(S.outputMode==="window"){
@@ -3114,7 +3198,25 @@ function hidePlayNotice(){
   [$("playNotice"), S.outNoticeEl].forEach(function(el){ if(el){ el.classList.add("hidden"); el.style.display="none"; } });
 }
 function noticeAction(kind, arg){
-  if(kind==="play"){ ytCmd("playVideo"); S.playing=true; hidePlayNotice(); }
+  if(kind==="play"){
+    var lv=liveDeck();
+    lv.userPaused=false; S.expectPlaying=true;
+    ytCmd("playVideo", true); S.playing=true; hidePlayNotice();
+    /* If playback still has not started a few seconds after the
+       press, bring the notice back so the user can retry (the output
+       window's own muted-fallback notice, if it engaged, means the
+       deck IS playing muted — state 1 — so this stays quiet then). */
+    var key=deckMediaKey(lv);
+    setTimeout(function(){
+      if(deckMediaKey(liveDeck())!==key || !S.expectPlaying || S.noticeActive) return;
+      if(liveDeck().state===1 || liveDeck().state===3) return;
+      showPlayNotice({
+        title:"自動再生が止まっています",
+        msg:"ブラウザが音声付きの自動再生を止めた可能性があります。「再生する」を押すと始まります（クリック後は以降の曲も自動で再生されます）。",
+        buttons:[{label:"▶ 再生する", kind:"play"}]
+      });
+    }, 3000);
+  }
   else if(kind==="next"){ hidePlayNotice(); nextTrack("案内から次へ"); }
   else if(kind==="reload"){ hidePlayNotice(); $("btnReload").click(); }
   else if(kind==="watch"){ window.open("https://www.youtube.com/watch?v="+encodeURIComponent(arg||""), "_blank"); }
@@ -3457,7 +3559,7 @@ function isUrlLike(s){
   s=String(s).trim();
   return /^https?:\/\//i.test(s) || /^[\w-]+(\.[\w-]+)+(\/|\?|#|$)/.test(s);
 }
-$("btnPlay").addEventListener("click", function(){ var lv=liveDeck(); if(deckHasMedia(lv)){ lv.userPaused=false; deckCmd(lv,"playVideo",[]); S.playing=true; hidePlayNotice(); } else toast("LIVEデッキに動画がありません"); });
+$("btnPlay").addEventListener("click", function(){ var lv=liveDeck(); if(deckHasMedia(lv)){ lv.userPaused=false; S.expectPlaying=true; deckCmd(lv,"playVideo",[],true); S.playing=true; hidePlayNotice(); } else toast("LIVEデッキに動画がありません"); });
 $("btnPause").addEventListener("click", function(){ var lv=liveDeck(); if(deckHasMedia(lv)){ deckCmd(lv,"pauseVideo",[]); S.playing=false; } });
 $("btnMute").addEventListener("click", function(){
   S.muted=!S.muted; applyVolumes();
@@ -5423,8 +5525,8 @@ document.querySelectorAll(".deck-play").forEach(function(btn){
     var d=deckByBtn(btn); if(!d) return;
     if(!deckHasMedia(d)){ toast("DECK "+(d.idx===0?"A":"B")+" に動画がありません。先に曲を再生するかスタンバイに読んでください"); return; }
     d.userPaused=false;
-    deckCmd(d, "playVideo", []);
-    if(d===liveDeck()) S.playing=true;
+    deckCmd(d, "playVideo", [], true);
+    if(d===liveDeck()){ S.playing=true; S.expectPlaying=true; }
     toast("▶ DECK "+(d.idx===0?"A":"B")+" だけ再生"+(d===liveDeck()?"（LIVE）":"（待機側・送出には出ません）"));
   });
 });
@@ -6582,7 +6684,7 @@ document.addEventListener("keydown", function(e){
   else if(e.key==="f"||e.key==="F") toggleFs();
   else if(e.key==="n"||e.key==="N") nextTrack("キー操作");
   else if(e.key==="p"||e.key==="P") prevTrack();
-  else if(e.key===" "){ e.preventDefault(); var _lv=liveDeck(); if(deckHasMedia(_lv)){ if(S.playing){ deckCmd(_lv,"pauseVideo",[]); } else { _lv.userPaused=false; deckCmd(_lv,"playVideo",[]); } S.playing=!S.playing; } }
+  else if(e.key===" "){ e.preventDefault(); var _lv=liveDeck(); if(deckHasMedia(_lv)){ if(S.playing){ deckCmd(_lv,"pauseVideo",[]); } else { _lv.userPaused=false; S.expectPlaying=true; deckCmd(_lv,"playVideo",[],true); } S.playing=!S.playing; } }
 });
 
 if(IS_STANDALONE){
