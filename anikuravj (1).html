@@ -2373,11 +2373,81 @@ function deckCmd(deck, func, args){
   return sent;
 }
 function ytCmd(func){ deckCmd(liveDeck(), func, []); }
+/* ---- ±0.1s Adjust by playback-rate nudge (no seek) ----
+   A 0.1s seek makes the player re-buffer, which flashes the centre
+   play glyph in the output window even though only seekTo is sent
+   (and allowSeekAhead=false froze the video on the user's device —
+   see the note in deckCmd). So while playing, ±0.1s instead runs
+   the deck briefly faster/slower than the user's deck speed and
+   returns to that base rate once the offset is made up: no seek,
+   no re-buffer, no glyph. deckCmd mirrors setPlaybackRate to the
+   output window, so both players shift together. The step is
+   ±0.25x (0.5x when several taps accumulate past 0.3s) because
+   YouTube snaps rates to its supported steps; 0.25x for 0.4s makes
+   exactly 0.1s. Repeated taps accumulate into `remaining`.
+   stampCmdPos keeps deckTime honest across the rate changes. */
+function deckBaseRate(deck){
+  var r=(S.deckRate && typeof S.deckRate[deck.idx]==="number") ? S.deckRate[deck.idx] : null;
+  return (r && r>0) ? r : (S.rate||1);
+}
+function nudgeRateFor(n){
+  var step=Math.abs(n.remaining)>0.3 ? 0.5 : 0.25;
+  return Math.max(0.25, Math.min(2, n.base+(n.remaining>0?step:-step)));
+}
+function cancelDeckNudge(deck, restore){
+  var n=deck && deck._nudge;
+  if(!n) return;
+  deck._nudge=null;
+  if(n.timer) clearInterval(n.timer);
+  if(restore && deckHasMedia(deck)) deckCmd(deck, "setPlaybackRate", [n.base]);
+}
+function nudgeTick(deck){
+  var n=deck._nudge;
+  if(!n) return;
+  var now=performance.now();
+  var dt=(now-n.lastAt)/1000;
+  n.lastAt=now;
+  /* only count time the deck actually advanced; buffering pauses
+     the make-up instead of silently eating the offset */
+  if(deck.state===1 || deck._posPlay) n.remaining-=(n.rate-n.base)*dt;
+  if(Math.abs(n.remaining)<=0.004 || now-n.startedAt>6000 || !deckHasMedia(deck)){
+    cancelDeckNudge(deck, true);
+    return;
+  }
+  var want=nudgeRateFor(n);
+  if(Math.abs(want-n.rate)>0.001){ n.rate=want; deckCmd(deck, "setPlaybackRate", [want]); }
+}
+/* returns false when a nudge cannot move the deck (base rate already
+   at the 0.25x/2x limit in that direction) so the caller can seek */
+function nudgeDeckBy(deck, delta){
+  var n=deck._nudge;
+  if(n){
+    n.remaining+=delta;
+    n.lastAt=performance.now();
+    var want=nudgeRateFor(n);
+    if(Math.abs(want-n.rate)>0.001){ n.rate=want; deckCmd(deck, "setPlaybackRate", [want]); }
+    return true;
+  }
+  var base=deckBaseRate(deck);
+  var rate=nudgeRateFor({ base:base, remaining:delta });
+  if(Math.abs(rate-base)<0.05) return false;
+  /* manual priority over simple auto-sync, same hold the seek path
+     sets; called before the nudge rate goes out so its rate-restore
+     cannot overwrite the nudge */
+  if(deck===liveDeck() && window.__asManualHold) window.__asManualHold();
+  n=deck._nudge={ base:base, rate:rate, remaining:delta,
+    lastAt:performance.now(), startedAt:performance.now(), timer:null };
+  deckCmd(deck, "setPlaybackRate", [rate]);
+  n.timer=setInterval(function(){ nudgeTick(deck); }, 50);
+  return true;
+}
+function isNudgeDelta(delta){ return Math.abs(Math.abs(delta)-0.1)<0.001; }
 function destroyDeckPlayer(deck){
   if(deck.player){ try{ deck.player.destroy(); }catch(e){} deck.player=null; }
   deck.ready=false;
 }
 function clearDeck(deck){
+  cancelDeckNudge(deck, false);
   destroyDeckPlayer(deck);
   if(deck.fileEl){ try{ deck.fileEl.pause(); }catch(e){} deck.fileEl=null; }
   deck.token++;
@@ -2682,6 +2752,7 @@ function flushRemote(){
   syncBgFxToOut();
 }
 function mountDeck(deck, id, opts){
+  cancelDeckNudge(deck, false);
   opts=opts||{};
   deck._cc=0; /* captions always OFF for this load */
   /* Raw postMessage mode only — see buildEmbedIframe for why the IFrame
@@ -2773,6 +2844,7 @@ function startFileWatchdog(deck, url){
   }, 4500);
 }
 function mountFileDeck(deck, opts){
+  cancelDeckNudge(deck, false);
   opts=opts||{};
   var url=deck.fileUrl;
   if(!url) return;
@@ -2867,6 +2939,9 @@ function onDeckState(deck, state){
   if(state===1){ deck._t=deckTime(deck).t; deck._tAt=performance.now(); deck._posPlay=true; }
   else if(deck._posPlay){ deck._t=deckTime(deck).t; deck._tAt=performance.now(); deck._posPlay=false; }
   deck.state=state;
+  /* paused/ended mid-nudge: stop the make-up and put the base rate
+     back so a later resume does not run at the nudge rate */
+  if(state===2 || state===0) cancelDeckNudge(deck, true);
   if(state===1){ deck.userPaused=false;
     /* Re-assert volumes + quality the FIRST time playback actually
        starts for this load. YouTube's muted-autoplay fallback engages
@@ -3054,6 +3129,8 @@ function clearPlayerToNotice(){
 function startCrossfade(reason){
   var sb=stbyDeck();
   if(!deckHasMedia(sb)){ return false; }
+  cancelDeckNudge(liveDeck(), true);
+  cancelDeckNudge(sb, true);
   sb.userPaused=false;
   deckCmd(sb, "playVideo", []);
   var dur=parseInt($("selFadeDur").value,10)||0;
@@ -3064,6 +3141,8 @@ function startCrossfade(reason){
 }
 function finishCrossfade(reason){
   var old=liveDeck(), sb=stbyDeck();
+  cancelDeckNudge(old, true);
+  cancelDeckNudge(sb, true);
   S.xf.anim=null; S.xf.t=0;
   S.live=sb.idx;
   S.currentVideoId=sb.videoId; S.currentQuery="";
@@ -4232,12 +4311,10 @@ return "";
    iTunes/MusicBrainz rate limits, a blocked network, or a song the
    databases simply do not carry. In that case the best pair judged
    from the video title itself is displayed (user decision), instead
-   of discarding a correct parse and showing the raw video title —
-   but ONLY when a full title+artist pair was judged (a hand-typed
-   side counts toward the pair). A title-only judgement is half a
-   parse, and the user would rather see the raw YouTube title than
-   a bare song name with no artist, so the caller falls back to
-   the raw video title in that case (judgedPairAdoptable below).
+   of discarding a correct parse and showing the raw video title.
+   A title-only judgement is shown as judged too (user decision
+   2026-12-13, reverting a brief pair-only gate: the telop edit
+   boxes let the user fix a half parse by hand instead).
    Confidence is graded by how the pair was derived: an exact
    segment / アーティスト「曲名」 pair is trusted, the house split
    (first half = song, second half = artist) is trusted, and the
@@ -4380,17 +4457,6 @@ if(score<45) return;
 if(!best || score>best.score) best={ title:title, artist:artist, kind:c.kind, score:score};
 });
 return best;
-}
-/* Gate for the judged fallback: adopt it only when the effective
-result is a full title+artist pair. A side that is not pending is
-hand-typed and counts toward the pair (hand-typed artist + judged
-title is fine); a judged title with no artist anywhere is not
-adopted, and the caller shows the raw YouTube title instead. */
-function judgedPairAdoptable(judged, needTitle, needArtist, fixedTitle, fixedArtist){
-if(!judged) return false;
-var effTitle=needTitle? (judged.title||""): (fixedTitle||"");
-var effArtist=needArtist? (judged.artist||""): (fixedArtist||"");
-return !!(String(effTitle).trim() && String(effArtist).trim());
 }
 function fetchJsonStatus(url, ms, label){
 return new Promise(function(resolve){
@@ -4944,24 +5010,24 @@ if(typeof ltOnMetaFilled==="function") ltOnMetaFilled(entry);
 metaLog("applied:", entry.title, "/", entry.artist||"(no artist)");
 };
 /* No confident database match (or the lookup itself failed): show
-the pair judged from the video title, so a rate limit or a missing
-database entry does not discard a correct parse — but only when a
-full title+artist pair was judged (a hand-typed side counts). A
-title-only or noise-only judgement falls back to the raw video
-title with no artist: half a parse looks worse than the original
-YouTube title. A hand-typed title/artist is passed as fixed and
-never overwritten. */
+what was judged from the video title — title+artist pair or
+title-only alike — so a rate limit or a missing database entry
+does not discard a correct parse. Only a noise-only / work-title
+judgement (judgedMetaFallback returns null) falls back to the raw
+video title with no artist. A hand-typed title/artist is passed
+as fixed and never overwritten, and a telop hand-edit made while
+the lookup was in flight wins in apply() above. */
 var applyLookupFailure=function(){
 var judged=judgedMetaFallback(j.title, j.author_name||"",
 needTitle? null: title, needArtist? null: artist);
-if(judgedPairAdoptable(judged, needTitle, needArtist, title, artist)){
+if(judged){
 if(needTitle) title=judged.title;
 if(needArtist) artist=judged.artist||"";
-metaLog("lookup failed; showing judged pair:", judged.title, "/", judged.artist||"(no artist)", "("+judged.kind+")");
+metaLog("lookup failed; showing judged result:", judged.title, "/", judged.artist||"(no artist)", "("+judged.kind+")");
 } else {
 if(needTitle) title=j.title;
 if(needArtist) artist="";
-metaLog("lookup failed; no judged title+artist pair, showing raw video title");
+metaLog("lookup failed; noise-only judgement, showing raw video title");
 }
 apply(title, artist);
 };
@@ -4999,14 +5065,15 @@ applyLookupFailure();
 }).catch(function(e){
 metaLog("autoFillMeta error", e&&e.message);
 /* never leave a 「タイトル取得中」 placeholder behind; when the raw
-video title is known (Search snippet), a judged title+artist pair
-is shown here too instead of the raw title — a title-only
-judgement still falls back to the raw YouTube title */
+video title is known (Search snippet), the judged result (pair or
+title-only) is shown here too instead of the raw title; only a
+noise-only judgement falls back to the raw YouTube title.
+Hand-edited sides are never overwritten. */
 var rawT=entry.rawVideoTitle||"", rawC=entry.rawChannelTitle||"";
 if(rawT || /タイトル取得中/.test(entry.title||"")){
 var judgedErr=rawT? judgedMetaFallback(rawT, rawC,
 needTitle? null: entry.title, needArtist? null: entry.artist): null;
-var adoptErr=judgedPairAdoptable(judgedErr, needTitle, needArtist, entry.title, entry.artist);
+var adoptErr=!!judgedErr;
 if(needTitle && !entry.manualTitle) entry.title=adoptErr? judgedErr.title: (rawT || "YouTube動画（タイトル未設定）");
 if(needArtist && !entry.manualArtist) entry.artist=adoptErr? (judgedErr.artist||""): "";
 }
@@ -5202,9 +5269,16 @@ $("btnFadeNext").addEventListener("click", function(){ nextTrack("フェード�
 
 /* ============ PER-DECK TRANSPORT (standby deck independent control) ============ */
 function deckByBtn(btn){ return S.decks[parseInt(btn.dataset.deck,10)]||null; }
-function deckSeekBy(deck, delta){
+function deckSeekBy(deck, delta, forceSeek){
   if(!deckHasMedia(deck)){ toast("DECK "+(deck.idx===0?"A":"B")+" に動画がありません"); return; }
   var tm=deckTime(deck);
+  /* ±0.1s while playing: rate nudge, no seek (see nudgeDeckBy).
+     Paused/cued decks still seek — the glyph is already up then. */
+  if(!forceSeek && isNudgeDelta(delta) && (deck.state===1 || deck._posPlay) && nudgeDeckBy(deck, delta)){
+    toast("DECK "+(deck.idx===0?"A":"B")+"："+(delta>0?"+":"")+delta+"s（速度微調整）");
+    return;
+  }
+  cancelDeckNudge(deck, true);
   deckCmd(deck, "seekTo", [Math.max(0, tm.t+delta), true]);
   /* same manual-priority hold the LIVE ± buttons / seek bar / hot cues
      set: without it, simple auto-sync saw the Adjust hop as drift and
@@ -5235,7 +5309,7 @@ document.querySelectorAll(".deck-pause").forEach(function(btn){
   });
 });
 document.querySelectorAll(".deck-cue0").forEach(function(btn){
-  btn.addEventListener("click", function(){ var d=deckByBtn(btn); if(d) deckSeekBy(d, -deckTime(d).t); });
+  btn.addEventListener("click", function(){ var d=deckByBtn(btn); if(d) deckSeekBy(d, -deckTime(d).t, true); });
 });
 document.querySelectorAll(".deck-loadlt").forEach(function(btn){
   btn.addEventListener("click", function(){ var d=deckByBtn(btn); if(d) ltLoadFromShortcut(d.idx); });
@@ -5281,6 +5355,7 @@ document.querySelectorAll(".deck-listen").forEach(function(btn){
     if(!(tm.d>0)){ toast("再生位置を取得できません（プレイヤー準備中）"); return; }
     var r=el.getBoundingClientRect();
     var ratio=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));
+    cancelDeckNudge(d, true);
     deckCmd(d, "seekTo", [ratio*tm.d, true]);
     if(d===liveDeck() && window.__asManualHold) window.__asManualHold();
     toast("DECK "+(d.idx===0?"A":"B")+" シーク → "+fmtTime(ratio*tm.d));
@@ -5599,6 +5674,9 @@ function brTick(){
   }
   if(c.playing===true && lv.state===2) deckCmd(lv, "playVideo", []);
   if(lv.state!==1){ BR.mode="再生開始待ち"; return; }
+  /* manual ±0.1s rate nudge in progress: do not overwrite its rate
+     or seek over it; follow resumes once the nudge lands */
+  if(lv._nudge){ BR.mode="手動0.1秒調整中（追従一時停止）"; return; }
   /* large drift: seek (rate-limited); small drift: ride the bridge rate */
   var now=performance.now();
   if(Math.abs(BR.drift)>0.9){
@@ -5666,6 +5744,7 @@ function brAlignNow(){
      the deck was in, and if the deck was playing and the seek leaves it
      paused, playback is resumed (unless the user paused it meanwhile). */
   var wasPlaying=(lv.state===1 || lv.state===3);
+  cancelDeckNudge(lv, true);
   deckCmd(lv, "seekTo", [Math.max(0, c.pos), true]);
   BR.lastSeekAt=performance.now(); BR.seekCount++;
   if(wasPlaying){
@@ -5765,6 +5844,7 @@ document.querySelectorAll(".cuebtn").forEach(function(btn){
       cues[i]=tm.t;
       toast("ホットキュー "+(i+1)+" を "+fmtTime(tm.t)+" にセット");
     } else {
+      cancelDeckNudge(lv, true);
       deckCmd(lv, "seekTo", [cues[i], true]);
       /* jump only: if already playing/buffering, do not re-send
          playVideo (that is what flashes the centre ▶ glyph) */
@@ -5806,6 +5886,7 @@ $("seekBar").addEventListener("click", function(e){
   if(!(tm.d>0)){ toast("再生位置を取得できません（プレイヤー準備中）"); return; }
   var r=this.getBoundingClientRect();
   var ratio=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));
+  cancelDeckNudge(lv, true);
   deckCmd(lv, "seekTo", [ratio*tm.d, true]);
   if(window.__asManualHold) window.__asManualHold();
 });
@@ -5816,7 +5897,7 @@ document.querySelectorAll(".spdbtn").forEach(function(btn){
     S.rate=rate;
     S.autoSync.baseRate=rate;
     if(window.__asManualHold) window.__asManualHold();
-    S.decks.forEach(function(d){ if(deckHasMedia(d)) deckCmd(d, "setPlaybackRate", [rate]); });
+    S.decks.forEach(function(d){ cancelDeckNudge(d, false); if(deckHasMedia(d)) deckCmd(d, "setPlaybackRate", [rate]); });
     document.querySelectorAll(".spdbtn").forEach(function(x){ x.classList.toggle("on", x===btn); });
     toast("再生速度："+rate+"x");
   });
@@ -5825,7 +5906,14 @@ document.querySelectorAll(".adjbtn").forEach(function(btn){
   btn.addEventListener("click", function(){
     var lv=liveDeck(); if(!deckHasMedia(lv)){ toast("動画が再生されていません"); return; }
     var tm=deckTime(lv);
-    var to=Math.max(0, tm.t+parseFloat(btn.dataset.adj));
+    var adj=parseFloat(btn.dataset.adj);
+    /* ±0.1s while playing: rate nudge, no seek (see nudgeDeckBy) */
+    if(isNudgeDelta(adj) && (lv.state===1 || lv._posPlay) && nudgeDeckBy(lv, adj)){
+      toast("タイミング調整："+btn.dataset.adj+"s（速度微調整）");
+      return;
+    }
+    cancelDeckNudge(lv, true);
+    var to=Math.max(0, tm.t+adj);
     deckCmd(lv, "seekTo", [to, true]);
     if(window.__asManualHold) window.__asManualHold();
     toast("タイミング調整："+btn.dataset.adj+"s → "+fmtTime(to));
@@ -5915,6 +6003,7 @@ function applyDeckSpeed(idx, rate){
   rate=Math.max(0.5, Math.min(2, rate));
   S.deckRate[idx]=rate;
   var d=S.decks[idx];
+  cancelDeckNudge(d, false);
   if(deckHasMedia(d)) deckCmd(d, "setPlaybackRate", [rate]);
   if(idx===S.live){ S.rate=rate; S.autoSync.baseRate=rate; }
   document.querySelectorAll(".deck-speed").forEach(function(s){
