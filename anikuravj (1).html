@@ -193,7 +193,7 @@
   .deckcard .dstate{font-size:10px;font-weight:900;letter-spacing:.1em;border:1px solid var(--line);border-radius:999px;padding:2px 8px;color:var(--muted)}
   .deckcard.live .dstate{color:#fff;background:var(--pink);border-color:var(--pink)}
   .deckcard.stby .dstate{color:#03181c;background:var(--cyan);border-color:var(--cyan)}
-  .deckcard .deck-meta{width:100%;background:transparent;border:1px solid transparent;border-radius:6px;color:var(--ink);padding:1px 4px;font-family:inherit;text-overflow:ellipsis}
+  .deckcard .deck-meta{min-height:0;width:100%;background:transparent;border:1px solid transparent;border-radius:6px;color:var(--ink);padding:1px 4px;font-family:inherit;text-overflow:ellipsis}
   .deckcard .deck-meta:hover:not(:disabled),.deckcard .deck-meta:focus{border-color:var(--line);background:var(--panel)}
   .deckcard .deck-meta:disabled{opacity:.55}
   .deckcard .deck-meta-title{font-weight:900;font-size:13px}
@@ -295,11 +295,12 @@
      <body> and builds its own fixed stage) is untouched. */
   html,body{height:100%}
   body:not(.vj-output){position:relative;height:100dvh;overflow:hidden;background:#000}
+  body.vj-output{margin:0;overflow:hidden;background:#000}
   /* Fixed-design scaling: the controller is laid out once at the
      1600x900 design size inside #appScale and uniformly scaled to
      fit the window by applyUiScale() (letterboxed, centered), so
      the layout itself never changes with window size. */
-  #appScale{position:absolute;left:50%;top:50%;width:1600px;height:900px;transform:translate(-50%,-50%) scale(1);transform-origin:center center;display:flex;flex-direction:column;background:var(--bg)}
+  #appScale{position:absolute;left:0;top:0;width:1600px;height:900px;transform-origin:0 0;display:flex;flex-direction:column;background:var(--bg)}
   #appScale .layout2{max-width:none}
   body:not(.vj-output) header.top{position:static;flex:none;padding:6px 12px}
   body:not(.vj-output)>footer{display:none}
@@ -308,8 +309,8 @@
 
   /* stage band: monitor left, LIVE controls right */
   .stage-wrap{flex:none;display:flex;gap:10px;align-items:flex-start;background:transparent;border:0;border-radius:0;overflow:visible}
-  #stage{flex:none;width:min(56%,calc(270px * 16 / 9));margin:0;border:1px solid var(--line);border-radius:var(--radius)}
-  #stage:fullscreen{width:100%;height:100%}
+  #stage{flex:none;width:480px;height:270px;aspect-ratio:auto;margin:0;border:0;outline:1px solid var(--line);border-radius:var(--radius)}
+  #stage:fullscreen{width:100%;height:100%;outline:0;border-radius:0}
   .livepanel{flex:1;min-width:0;max-height:270px;overflow-y:auto}
 
   /* transport as its own always-visible row */
@@ -2733,8 +2734,12 @@ function flushRemote(){
   if(!did && first){
     /* window (re)opened with decks already loaded: resync them once */
     S.decks.forEach(function(d){
-      if(d.videoId || d.playlistId || d.fileUrl) postToOut({vj:1, type:"load", deck:d.idx, videoId:d.videoId, playlistId:d.playlistId||null, fileUrl:d.fileUrl||null, fileKind:d.fileKind||null, host:d.embedHost, live:S.live, cc:0,
-        seekTo:(deckTime(d).t>1?deckTime(d).t:null), rate:S.rate});
+      if(d.videoId || d.playlistId || d.fileUrl){
+        d._readyFlag=false; d.ready=false; d.state=-1;
+        postToOut({vj:1, type:"load", deck:d.idx, videoId:d.videoId, playlistId:d.playlistId||null, fileUrl:d.fileUrl||null, fileKind:d.fileKind||null, host:d.embedHost, live:S.live, cc:0,
+          seekTo:(deckTime(d).t>0.05?deckTime(d).t:null), rate:(d._rate||S.rate||1),
+          cue:(d===liveDeck() ? !S.playing : !!d.userPaused)});
+      }
     });
   }
   if(!first && !did) return;
@@ -3260,14 +3265,27 @@ function reloadCurrentVideo(){
   else if(lv.playlistId) loadPlaylistIntoDeck(lv, lv.playlistId, S.nowTitle, S.nowArtist, lv.entry, {rate:S.rate});
   else if(S.lastNotice) showPlayNotice(S.lastNotice);
 }
-/* rebuild both decks after the output destination changes (keeps positions) */
+/* rebuild both decks after the output destination changes.
+   Position, rate and playing/paused state are snapshotted first and
+   restored in the new home: a cued/paused deck stays paused at its
+   position, a playing deck keeps playing from where it was.
+   Both modes go through mountDeck/mountFileDeck (which forward to the
+   output window when needed) so the deck state flags are reset —
+   the old window-mode path called sendRemoteLoad directly, leaving
+   _readyFlag/state from the local player in place, so the output
+   window's ready event was treated as a duplicate and the seek/play
+   restore never ran (video restarted from 0 or sat paused/black). */
 function rebuildDecks(){
   var snap=S.decks.map(function(d){
     var tm=deckTime(d);
-    return { videoId:d.videoId, playlistId:d.playlistId, fileUrl:d.fileUrl, fileKind:d.fileKind, title:d.title, artist:d.artist, entry:d.entry, t:tm.t };
+    var playing=(d.state===1 || (d.state===3 && d._wantPlay) || d._posPlay);
+    return { videoId:d.videoId, playlistId:d.playlistId, fileUrl:d.fileUrl, fileKind:d.fileKind,
+             title:d.title, artist:d.artist, entry:d.entry, t:tm.t,
+             playing:playing, rate:(d._rate||S.rate||1) };
   });
   var liveIdx=S.live;
   S.decks.forEach(function(d){
+    cancelDeckNudge(d, false);
     destroyDeckPlayer(d);
     if(d.fileEl){ try{ d.fileEl.pause(); }catch(e){} d.fileEl=null; }
     d.player=null; d.rawMode=true;
@@ -3275,26 +3293,20 @@ function rebuildDecks(){
     if(S.outputMode==="window") postToOut({vj:1, type:"clear", deck:d.idx});
   });
   S.live=liveIdx;
-  snap.forEach(function(s, i){
+  snap.forEach(function(sn, i){
     var d=S.decks[i];
-    if(!s.videoId && !s.playlistId && !s.fileUrl) return;
-    d.videoId=s.videoId||null; d.playlistId=s.playlistId||null; d.fileUrl=s.fileUrl||null; d.fileKind=s.fileKind||null; d.title=s.title; d.artist=s.artist; d.entry=s.entry||null;
-    if(s.fileUrl){
-      if(S.outputMode==="window"){
-        d._t=s.t||0; d._d=0; d._tAt=performance.now(); d._posPlay=false; d._seekCmdAt=0;
-        sendRemoteLoad(d, null, { seekTo:s.t>1?s.t:null, rate:S.rate });
-      } else {
-        mountFileDeck(d, { seekTo:s.t>1?s.t:null, rate:S.rate });
-      }
-    } else if(S.outputMode==="window"){
-      d._t=s.t||0; d._d=0; d._tAt=performance.now(); d._posPlay=false; d._seekCmdAt=0;
-      sendRemoteLoad(d, s.videoId, { seekTo:s.t>1?s.t:null, rate:S.rate });
-    } else {
-      mountDeck(d, s.videoId, { seekTo:s.t>1?s.t:null, rate:S.rate });
-    }
+    if(!sn.videoId && !sn.playlistId && !sn.fileUrl) return;
+    d.videoId=sn.videoId||null; d.playlistId=sn.playlistId||null; d.fileUrl=sn.fileUrl||null; d.fileKind=sn.fileKind||null;
+    d.title=sn.title; d.artist=sn.artist; d.entry=sn.entry||null;
+    d.userPaused=!sn.playing;
+    var opts={ seekTo:(sn.t>0.05?sn.t:null), rate:sn.rate, cue:!sn.playing };
+    if(sn.fileUrl) mountFileDeck(d, opts);
+    else mountDeck(d, sn.videoId, opts);
   });
   S.currentVideoId=S.decks[liveIdx].videoId;
-  applyDeckOpacity(); applyVolumes(); updateDeckCards();
+  S.playing=!!snap[liveIdx].playing;
+  S.expectPlaying=S.playing;
+  applyDeckOpacity(); applyVolumes(); updateDeckCards(); syncOverlays();
 }
 
 /* ============ OUTPUT DESTINATION (video only) ============ */
@@ -3344,7 +3356,29 @@ function setOutputMode(mode, fromClose){
     S.outputMode="window";
     rebuildDecks();
     syncOutUi();
+    if(S.outReady){
+      /* window was already open: flushRemote will not run again, so
+         re-mirror the audience-facing state onto the rebuilt decks */
+      postToOut({vj:1, type:"xf", t:S.xf.t, live:S.live, op:[S.deckOpacity[0],S.deckOpacity[1]]});
+      applyFilters(); sendOverlaysToOut(); sendTelopImageToOut(true); sendVovToOut(true);
+      postToOut({vj:1, type:"lite", on:!!S.lite}); syncBgFxToOut();
+    }
     if($("blackout").classList.contains("on")) postToOut({vj:1, type:"blackout", on:true});
+    /* safety net: if a deck in the output window never reports ready
+       or any state (load message lost during the switch), resend its
+       load once instead of leaving a black screen */
+    [1800, 4000].forEach(function(ms){
+      setTimeout(function(){
+        if(S.outputMode!=="window" || !isOutOpen() || !S.outReady) return;
+        S.decks.forEach(function(d){
+          if((d.videoId || d.playlistId || d.fileUrl) && !d._readyFlag && d.state===-1){
+            d._readyFlag=false; d.ready=false;
+            sendRemoteLoad(d, d.videoId, { seekTo:(deckTime(d).t>0.05?deckTime(d).t:null),
+              rate:(d._rate||S.rate||1), cue:(d===liveDeck() ? !S.playing : !!d.userPaused) });
+          }
+        });
+      }, ms);
+    });
     toast("動画の出力先を別ウィンドウ（単独ページ）に切り替えました");
   } else {
     S.outputMode="stage";
@@ -6578,7 +6612,9 @@ function applyUiScale(){
   var el=$("appScale"); if(!el) return;
   var s=Math.min(window.innerWidth/UI_DESIGN_W, window.innerHeight/UI_DESIGN_H);
   if(!(s>0)||!isFinite(s)) s=1;
-  el.style.transform="translate(-50%,-50%) scale("+s+")";
+  var ox=Math.max(0,(window.innerWidth-UI_DESIGN_W*s)/2);
+  var oy=Math.max(0,(window.innerHeight-UI_DESIGN_H*s)/2);
+  el.style.transform="translate("+ox+"px,"+oy+"px) scale("+s+")";
 }
 if(!IS_OUTPUT && $("appScale")){
   applyUiScale();
