@@ -852,6 +852,11 @@
         <div><label class="f" for="inEvent">イベント名</label><input type="text" id="inEvent" value="ANIKURA PARTY"></div>
         <div><label class="f" for="inDj">DJ名（右上に表示）</label><input type="text" id="inDj" placeholder="例：DJ ○○"></div>
       </div>
+      <label class="f" style="margin-top:14px">現在の曲テロップを編集（入力すると即反映・履歴にも保存）</label>
+      <div class="row">
+        <div><label class="f" for="inEditTitle">曲名</label><input type="text" id="inEditTitle" placeholder="曲が流れると編集できます" disabled></div>
+        <div><label class="f" for="inEditArtist">アーティスト</label><input type="text" id="inEditArtist" placeholder="空欄OK" disabled></div>
+      </div>
       <label class="f" style="margin-top:14px">表示のオン／オフ（ステージと出力ウィンドウに出る文字・写真）</label>
       <div class="row">
         <button class="btn cyan" id="btnOvlAllOn" type="button">すべてON</button>
@@ -2326,18 +2331,13 @@ function deckCmd(deck, func, args){
      moments ago is also suppressed until its state event lands, unless
      the player has since reported paused/ended. */
   var nowCmd=performance.now();
-  /* A small seek (Adjust ±0.1s/±1s, a near hot cue, a Bridge align that
-     is already close) while the deck is playing must stay inside the
-     buffered range: allowSeekAhead=true lets the player throw away its
-     buffer and re-request the stream even for a 0.1s hop, and that
-     re-buffer is what flashes the centre glyph in the output window
-     (the stage player, being smaller/muted-preview, hides it better).
-     Large jumps keep allowSeekAhead=true so they can land anywhere. */
-  if(func==="seekTo" && args && typeof args[0]==="number" && args[1]===true &&
-     (deck.state===1 || deck.state===3)){
-    var _curT=deckTime(deck).t;
-    if(Math.abs(args[0]-_curT)<=1.0) args=[args[0], false];
-  }
+  /* NOTE: a 2026-12-13 experiment rewrote small playing seeks
+     (Adjust ±0.1s/±1s, near hot cues) to allowSeekAhead=false,
+     hoping to avoid a re-buffer flashing the centre ▶ in the
+     output window. On the user's device the video instead STOPPED
+     after such seeks, so seeks always go out exactly as the
+     caller specified (allowSeekAhead=true) again. Do not
+     reintroduce the false rewrite. */
   if(func==="playVideo" && !deck.userPaused && (deck.state===1 || (deck.state===3 && deck._wantPlay) ||
       (deck._wantPlay && deck.state!==2 && deck.state!==0 && nowCmd-(deck._lastPlayCmdAt||0)<1500))) return false;
   if(func==="pauseVideo" && (deck.state===2 ||
@@ -3368,8 +3368,69 @@ function setNowPlaying(title, artist){
   $("npArtist").textContent=artist||"";
   $("telopTitle").textContent=title;
   $("telopArtist").textContent=artist||"";
+  syncTelopEditFields();
   syncOverlays();
 }
+/* ---- hand-editing the LIVE telop title / artist ------------------
+   The edit boxes in the テロップ panel mirror the current song.
+   Typing applies immediately to the stage telop / NOW PLAYING and
+   (via syncOverlays) the output window, and is saved back into the
+   history entry as a hand-typed value: manualTitle/manualArtist
+   stop autoFillMeta from overwriting that side, including a lookup
+   that is already in flight. Load Track's own title/artist inputs
+   keep their separate role (naming the NEXT track at load time). */
+var _telopEditEntry=null;   /* entry the edit boxes currently mirror */
+function telopEditTarget(){
+  return S.nowEntry || (liveDeck() && liveDeck().entry) || null;
+}
+function syncTelopEditFields(){
+  var ti=$("inEditTitle"), ai=$("inEditArtist");
+  if(!ti || !ai) return;
+  var entry=telopEditTarget();
+  var has=!!S.nowTitle;
+  ti.disabled=!has; ai.disabled=!has;
+  if(!has){ ti.value=""; ai.value=""; _telopEditEntry=null; return; }
+  /* follow a song switch even mid-edit, but never rewrite the box
+     the user is typing in for the same song */
+  var switched=(entry!==_telopEditEntry);
+  if(switched || document.activeElement!==ti) ti.value=S.nowTitle||"";
+  if(switched || document.activeElement!==ai) ai.value=S.nowArtist||"";
+  _telopEditEntry=entry;
+}
+function applyTelopEdit(){
+  var entry=telopEditTarget();
+  var t=$("inEditTitle").value, a=$("inEditArtist").value;
+  /* an emptied title box mid-retype keeps the old title on air;
+     the artist may be blanked on purpose */
+  if(!t.trim()) t=S.nowTitle||"";
+  if(entry){
+    entry.title=t; entry.artist=a;
+    entry.manualTitle=true; entry.manualArtist=true;
+    entry.titlePending=false; entry.artistPending=false;
+    S.decks.forEach(function(d){ if(d.entry===entry){ d.title=t; d.artist=a; } });
+  } else if(liveDeck()){
+    liveDeck().title=t; liveDeck().artist=a;
+  }
+  S.nowTitle=t; S.nowArtist=a;
+  $("npTitle").textContent=t;
+  $("npArtist").textContent=a;
+  $("telopTitle").textContent=t;
+  $("telopArtist").textContent=a;
+  _telopEditEntry=entry;
+  renderHistory(); updateDeckCards(); syncOverlays();
+}
+["inEditTitle","inEditArtist"].forEach(function(id){
+  $(id).addEventListener("input", applyTelopEdit);
+  $(id).addEventListener("change", function(){
+    /* settle trimmed values once typing is done */
+    var entry=telopEditTarget();
+    var t=$("inEditTitle").value.trim() || S.nowTitle || "";
+    var a=$("inEditArtist").value.trim();
+    $("inEditTitle").value=t; $("inEditArtist").value=a;
+    applyTelopEdit();
+    if(entry) toast("テロップを更新しました（履歴にも保存）");
+  });
+});
 function syncOverlays(){
   /* every audience-facing element has its own ON/OFF switch in the
      テロップ/テキスト panel; this function is the single place that
@@ -4870,6 +4931,10 @@ var artist= needArtist? (split? split.artist: ""): entry.artist;
 if(needTitle &&!title) title=(j && j.title) || "YouTube動画（タイトル未設定）";
 if(needArtist &&!artist && j && j.author_name) artist=cleanArtistName(j.author_name);
 var apply=function(t2, a2){
+/* a side the user hand-edited in the telop edit boxes while this
+lookup was in flight wins over the lookup result */
+if(entry.manualTitle) t2=entry.title;
+if(entry.manualArtist) a2=entry.artist;
 entry.title=t2; entry.artist=a2||"";
 delete entry.rawVideoTitle; delete entry.rawChannelTitle;
 S.decks.forEach(function(d){ if(d.entry===entry){ d.title=entry.title; d.artist=entry.artist;}});
@@ -4942,8 +5007,8 @@ if(rawT || /タイトル取得中/.test(entry.title||"")){
 var judgedErr=rawT? judgedMetaFallback(rawT, rawC,
 needTitle? null: entry.title, needArtist? null: entry.artist): null;
 var adoptErr=judgedPairAdoptable(judgedErr, needTitle, needArtist, entry.title, entry.artist);
-if(needTitle) entry.title=adoptErr? judgedErr.title: (rawT || "YouTube動画（タイトル未設定）");
-if(needArtist) entry.artist=adoptErr? (judgedErr.artist||""): "";
+if(needTitle && !entry.manualTitle) entry.title=adoptErr? judgedErr.title: (rawT || "YouTube動画（タイトル未設定）");
+if(needArtist && !entry.manualArtist) entry.artist=adoptErr? (judgedErr.artist||""): "";
 }
 delete entry.rawVideoTitle; delete entry.rawChannelTitle;
 try{
