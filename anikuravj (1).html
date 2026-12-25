@@ -810,7 +810,7 @@
           <div class="as-cell"><span>追従モード / シーク回数</span><b id="brMode" style="font-size:13px">—</b></div>
         </div>
         <p class="note" style="margin:10px 0 0" id="brInfo">Bridgeからの情報はまだありません。</p>
-        <p class="note" style="margin:10px 0 0"><b>使い方：</b>① LipSyncBridge.exe を起動し、入力デバイスを選んで「開始」 ② このページをローカル起動セットで開く ③ 「Bridgeに接続」 ④ LIVEデッキで曲を再生すると動画IDが自動で送られ照合が始まります（初回は十数秒）。照合が track／LOCK になったら、合わせたい瞬間に「🎯 今すぐ合わせる」を押してください。<b>LOCK前は位置が 0:00 のためシークしません</b>（メッセージが出ます）。</p>
+        <p class="note" style="margin:10px 0 0"><b>使い方：</b>① LipSyncBridge.exe を起動し、入力デバイスを選んで「開始」 ② このページをローカル起動セットで開く ③ 「Bridgeに接続」 ④ 曲をデッキにロードすると（スタンバイ含む）動画IDが自動で送られ、解析・照合が先行して始まります（初回は十数秒）。照合が track／LOCK になったら、合わせたい瞬間に「🎯 今すぐ合わせる」を押してください。<b>LOCK前は位置が 0:00 のためシークしません</b>（メッセージが出ます）。</p>
         <p class="note" style="margin:10px 0 0"><b>Bridgeの入力メーターが振れないとき：</b>まず<b>このページの音が出ているか</b>（ステージ下のLIVE音量表示）を確認。出ているのに振れない場合は、Bridgeの<b>入力デバイス</b>の選択と、Windowsの「サウンド設定 → 入力」の<b>入力レベル</b>を確認してください。</p>
       </div>
     </section>
@@ -1057,7 +1057,7 @@ S.quality="hd720";                 /* playback quality FIXED at hd720: keeps sta
 S.previewDeck=-1;                   /* deck idx shown as PiP preview on the stage (-1 = none) */
 S.previewAudioDeck=-1;              /* deck idx whose sound is temporarily raised for preview */
 S.autoSync={ enabled:false, anchorWall:0, anchorVideo:0, anchorVideoId:null, baseRate:1, drift:0, adjust:0, appliedRate:0, state:"OFF", lastSeekAt:0, seekCount:0, bigDriftHits:0, manualHoldUntil:0, lastTickAt:0 };
-S.bridge={ ws:null, connected:false, follow:false, clock:null, lastClockAt:0, state:"未接続", sentVideoId:null, drift:0, appliedRate:0, lastSeekAt:0, seekCount:0, mode:"—", everOpened:false };
+S.bridge={ ws:null, connected:false, follow:false, clock:null, lastClockAt:0, state:"未接続", sentVideoId:null, targetVideoId:null, _livePlayingId:null, drift:0, appliedRate:0, lastSeekAt:0, seekCount:0, mode:"—", everOpened:false };
 S.outReady=false; S._pendingLoads=null; S._initApplied=false;
 S.ccOn=false;                       /* captions always OFF (cc_load_policy=0 + unloadModule on ready) */
 S.spinDeg=0; S.shakeTimer=null;     /* SPIN / SHAKE effect state */
@@ -2706,6 +2706,17 @@ function loadIntoDeck(deck, id, title, artist, entry, opts){
   mountDeck(deck, id, opts||{});
   applyDeckOpacity();
   updateDeckCards();
+  /* Hand the video id to LipSync Bridge as soon as the track is
+     loaded/cued (standby deck included), not when playback starts:
+     the Bridge needs ten-plus seconds to fetch and analyse the MV
+     audio the first time, so sending the id at load time lets that
+     analysis run ahead while the previous song is still playing.
+     Local-file and playlist loads never reach this path, so they
+     stay outside Bridge matching. brNotifyVideo is defined in the
+     Bridge section below; loads only happen after init, and it
+     no-ops while disconnected (the id is kept as the target and
+     sent on connect). */
+  if(id && typeof brNotifyVideo==="function") brNotifyVideo(id);
 }
 function loadPlaylistIntoDeck(deck, playlistId, title, artist, entry, opts){
   deck.videoId=null; deck.playlistId=playlistId; deck.title=title||""; deck.artist=artist||""; deck.entry=entry||null;
@@ -5552,6 +5563,16 @@ function brSend(obj){
   if(BR.ws && BR.ws.readyState===1){ try{ BR.ws.send(JSON.stringify(obj)); return true; }catch(e){} }
   return false;
 }
+/* Tell the Bridge which video to analyse. Records the id as the
+   current target even while disconnected (sent on connect), and
+   de-duplicates against the last id actually sent. */
+function brNotifyVideo(id){
+  if(!id || typeof BR==="undefined" || !BR) return false;
+  BR.targetVideoId=id;
+  if(!BR.connected || id===BR.sentVideoId) return false;
+  if(brSend({type:"video", id:id})){ BR.sentVideoId=id; return true; }
+  return false;
+}
 function brRestoreRate(){
   if(BR.appliedRate && Math.abs(BR.appliedRate-(S.rate||1))>0.002){
     var lv=liveDeck(); if(deckHasMedia(lv)) deckCmd(lv, "setPlaybackRate", [S.rate||1]);
@@ -5590,7 +5611,7 @@ function brRender(){
     elI.textContent=c.info? String(c.info) : "Bridgeからの情報はありません。";
   } else {
     elS.textContent="—"; elF.textContent="—"; elP.textContent="—";
-    if(BR.connected) elI.textContent="接続しました。LIVEデッキで曲を再生すると動画IDを送って照合を始めます。";
+    if(BR.connected) elI.textContent="接続しました。曲をデッキにロードすると動画IDを送って解析・照合を始めます。";
   }
   elD.textContent=(BR.connected && c)? asFmtDrift(BR.drift) : "—";
   elD.className=(BR.connected && c)? (Math.abs(BR.drift)<0.25?"good":(Math.abs(BR.drift)<0.9?"warn2":"bad")) : "";
@@ -5602,7 +5623,7 @@ function brRender(){
   if(bA) bA.disabled=!BR.connected;
 }
 function brFail(msg){
-  BR.connected=false; BR.ws=null; BR.state=msg;
+  BR.connected=false; BR.ws=null; BR.state=msg; BR.sentVideoId=null;
   brRestoreRate(); brRender();
 }
 function brConnect(){
@@ -5625,6 +5646,9 @@ function brConnect(){
     opened=true; BR.everOpened=true; BR.connected=true; BR.state="接続済み"; BR.sentVideoId=null; BR.clock=null;
     brSend({type:"subscribe", value:true});
     brSend({type:"state"});
+    /* a track loaded/cued before connecting: start its analysis now */
+    var _tgt=BR.targetVideoId || liveDeck().videoId || stbyDeck().videoId;
+    if(_tgt) brNotifyVideo(_tgt);
     toast("LipSync Bridge に接続しました");
     brRender();
   };
@@ -5634,7 +5658,7 @@ function brConnect(){
   };
   ws.onerror=function(){ /* onclose follows and reports */ };
   ws.onclose=function(){
-    BR.connected=false; BR.ws=null;
+    BR.connected=false; BR.ws=null; BR.sentVideoId=null;
     BR.state= opened? "切断されました" : "接続できませんでした";
     brRestoreRate(); brRender();
     if(!opened){
@@ -5646,7 +5670,7 @@ function brConnect(){
 }
 function brDisconnect(){
   if(BR.ws){ try{ BR.ws.close(); }catch(e){} BR.ws=null; }
-  BR.connected=false; BR.state="未接続"; BR.clock=null;
+  BR.connected=false; BR.state="未接続"; BR.clock=null; BR.sentVideoId=null;
   brRestoreRate(); brRender();
   toast("LipSync Bridge から切断しました");
 }
@@ -5654,15 +5678,33 @@ function brTick(){
   brRender();
   if(!BR.connected) return;
   var lv=liveDeck();
-  /* hand the bridge the video of the song that has STARTED PLAYING on
-     the LIVE deck (a merely cued deck must not start the matching) */
+  /* The video id is normally sent at load/cue time (see loadIntoDeck)
+     so the Bridge analysis runs ahead. When a song STARTS PLAYING on
+     the LIVE deck, re-send its id if the Bridge is currently aimed
+     at a different video (e.g. a standby preload, or a loop restart
+     that cleared sentVideoId). This is edge-triggered on the start
+     of playback, NOT continuous: while the live song keeps playing,
+     loading the next song into the standby deck deliberately moves
+     the Bridge target to that next song for pre-analysis. */
   var vid=lv.videoId||null;
-  if(vid && vid!==BR.sentVideoId && lv.state===1){ if(brSend({type:"video", id:vid})) BR.sentVideoId=vid; }
+  if(vid && lv.state===1){
+    if(BR._livePlayingId!==vid || !BR.sentVideoId){
+      BR._livePlayingId=vid;
+      brNotifyVideo(vid);
+    }
+  } else if(lv.state!==1 && lv.state!==3){
+    BR._livePlayingId=null;
+  }
   /* keep the drift readout live even in manual mode, so the user can
      judge when to press the align button */
   var c0=BR.clock;
   if(c0 && typeof c0.pos==="number" && deckHasMedia(lv)) BR.drift=c0.pos-((deckTime(lv).t)||0);
   if(!BR.follow) { BR.mode="手動合わせ（自動では合わせません）"; return; }
+  if(vid && BR.sentVideoId && BR.sentVideoId!==vid){
+    /* the Bridge is pre-analysing the standby song: its clock does
+       not describe the live deck, so follow must not drive it */
+    BR.mode="スタンバイ曲を先行解析中（追従停止）"; return;
+  }
   var c=BR.clock;
   if(!c){ BR.mode="clock待ち"; return; }
   if(performance.now()-BR.lastClockAt>2000){ BR.mode="Bridgeからの受信が止まっています"; return; }
@@ -5722,6 +5764,15 @@ function brAlignNow(){
   if(performance.now()-BR.lastClockAt>2000){ toast("Bridgeからの受信が止まっています"); return; }
   var lv=liveDeck();
   if(!deckHasMedia(lv)){ toast("LIVEデッキに動画がありません"); return; }
+  if(lv.videoId && BR.sentVideoId && BR.sentVideoId!==lv.videoId){
+    /* the Bridge clock currently belongs to another song (standby
+       pre-analysis): re-aim it at the live song and wait for LOCK
+       rather than seeking the live deck to a foreign position */
+    brNotifyVideo(lv.videoId);
+    BR.mode="LIVE曲のIDを送り直し（LOCK待ち）";
+    toast("Bridgeは別の曲を解析中でした。LIVE曲の動画IDを送り直したので、照合が track（LOCK）になってからもう一度押してください");
+    brRender(); return;
+  }
   var cur=(deckTime(lv).t)||0;
   /* Guard against the jump-to-the-beginning: before the match is
      LOCKed (and while HOLD), the Bridge's clock pos sits at 0 — the
